@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Кое-что важное</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Сердце из слов «Я тебя люблю» на разных языках"></canvas>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) {
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor('#000000'); tg.setBackgroundColor('#000000'); } catch (e) {}
+}
+
+const PHRASES = ['Я тебя люблю','I love you','Te amo','Ti amo','Je t’aime','Ich liebe dich','Eu te amo',
+  'Ik hou van jou','Jag älskar dig','Kocham cię','Я тебе кохаю','Я тебе кахаю','Seni seviyorum',
+  'Aku cinta kamu','Anh yêu em','Σ’ αγαπώ','愛してる','我愛你','사랑해','ฉันรักเธอ','मैं तुमसे प्यार करता हूँ'];
+const RED = [235, 62, 62];
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W, H, words = [], start = 0;
+
+// контур сердца
+const shape = [];
+for (let i = 0; i < 400; i++) {
+  const t = i / 400 * Math.PI * 2;
+  shape.push([16 * Math.sin(t) ** 3,
+    -(13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t))]);
+}
+
+// отрезки строки, лежащие внутри сердца
+function spans(y) {
+  const xs = [];
+  shape.forEach((a, i) => {
+    const b = shape[(i + 1) % shape.length];
+    if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+  });
+  xs.sort((p, q) => p - q);
+  const out = [];
+  for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i], xs[i + 1]]);
+  return out;
+}
+
+const font = s => `700 ${s}px system-ui, Roboto, sans-serif`;
+
+function build() {
+  const dpr = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const k = Math.min(W * 0.95 / 32, H * 0.8 / 29); // масштаб сердца
+  const rowH = k * 1.15, base = rowH * 0.74;
+  const top = H / 2 - 29 * k / 2;
+  const edge = [], inner = [];
+  let last = '';
+
+  for (let y = -11.3; y < 16.6; y += 1.15) {
+    for (const [x1, x2] of spans(y)) {
+      const a = W / 2 + x1 * k, room = (x2 - x1) * k, gap = base * 0.45;
+      const row = [];
+      let used = 0;
+      for (let n = 0; n < 80; n++) {
+        const text = PHRASES[Math.random() * PHRASES.length | 0];
+        const size = base * (0.7 + Math.random() * 0.35);
+        ctx.font = font(size);
+        const w = ctx.measureText(text).width;
+        const need = w + (row.length ? gap : 0);
+        if (text !== last && used + need <= room) {
+          row.push({ text, size, w }); used += need; last = text;
+        }
+      }
+      if (!row.length) continue;
+      // растягиваем строку до краёв, чтобы контур был ровным
+      const extra = row.length > 1 ? (room - used) / (row.length - 1) : 0;
+      let x = row.length > 1 ? a : a + (room - used) / 2;
+      row.forEach((p, i) => {
+        p.x = x; p.y = top + (y + 12) * k;
+        x += p.w + gap + extra;
+        const isEdge = i === 0 || i === row.length - 1;
+        (isEdge ? edge : inner).push(p);
+      });
+    }
+  }
+
+  // сначала контур сверху вниз, потом заполнение в случайном порядке
+  edge.sort((p, q) => p.y - q.y);
+  edge.forEach((p, i) => p.at = i / edge.length * 6);
+  inner.sort(() => Math.random() - 0.5);
+  inner.forEach((p, i) => p.at = 6 + i / inner.length * 8);
+  words = edge.concat(inner);
+  start = performance.now();
+}
+
+function frame(now) {
+  let t = (now - start) / 1000;
+  if (t > 20) { build(); t = 0; } // повтор
+  const fade = t > 18 ? Math.max(0, 1 - (t - 18) / 1.6) : 1;
+  ctx.clearRect(0, 0, W, H);
+  ctx.textBaseline = 'middle';
+  for (const p of words) {
+    const age = t - p.at;
+    if (age <= 0) continue;
+    const m = Math.min(1, Math.max(0, (age - 0.4) / 0.6)); // белый → красный
+    const c = RED.map(v => Math.round(255 + (v - 255) * m));
+    ctx.fillStyle = `rgba(${c},${Math.min(1, age / 0.3) * fade})`;
+    ctx.font = font(p.size);
+    ctx.fillText(p.text, p.x, p.y);
+  }
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', () => {
+  if (innerWidth !== W || Math.abs(innerHeight - H) > 40) build();
+});
+canvas.addEventListener('click', () => {
+  build();
+  if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+});
+build();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
